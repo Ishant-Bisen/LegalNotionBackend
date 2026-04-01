@@ -8,7 +8,8 @@ const authRoutes = require("./routes/authRoutes");
 const reviewRoutes = require("./routes/reviewRoutes");
 const blogRoutes = require("./routes/blogRoutes");
 const candidateRoutes = require("./routes/candidateRoutes");
-const { requireAdmin } = require("./middleware/requireAdmin");
+const { requireAdmin, optionalAdmin } = require("./middleware/requireAdmin");
+const { isPublicApiRoute } = require("./middleware/publicApiRoutes");
 
 const app = express();
 
@@ -93,8 +94,9 @@ app.get("/health", async (_req, res) => {
   }
 });
 
+app.use("/api", optionalAdmin);
 app.use("/api", (req, res, next) => {
-  if (req.path === "/auth/login") return next();
+  if (isPublicApiRoute(req)) return next();
   return requireAdmin(req, res, next);
 });
 app.use("/api/auth", authRoutes);

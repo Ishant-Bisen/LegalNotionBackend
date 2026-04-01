@@ -3,6 +3,8 @@ const {
   listReviews,
   getReview,
   createReview,
+  listPublicReviews,
+  getPublicReviewStats,
   updateReview,
   deleteReview,
   addReply,
@@ -12,6 +14,8 @@ const {
 
 const router = express.Router();
 
+router.get("/public/stats", getPublicReviewStats);
+router.get("/public", listPublicReviews);
 router.get("/", listReviews);
 router.post("/", createReview);
 

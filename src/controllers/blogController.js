@@ -24,8 +24,12 @@ function normalizeLabels(value) {
 async function listBlogs(req, res, next) {
   try {
     const filter = {};
-    if (req.query.status && BLOG_STATUSES.includes(req.query.status)) {
-      filter.status = req.query.status;
+    if (req.admin) {
+      if (req.query.status && BLOG_STATUSES.includes(req.query.status)) {
+        filter.status = req.query.status;
+      }
+    } else {
+      filter.status = "published";
     }
     const blogs = await Blog.find(filter).sort({ updatedAt: -1 }).lean();
     res.json(blogs);
@@ -41,6 +45,9 @@ async function getBlog(req, res, next) {
     }
     const blog = await Blog.findById(req.params.id).lean();
     if (!blog) return next(notFound());
+    if (!req.admin && blog.status !== "published") {
+      return next(notFound());
+    }
     res.json(blog);
   } catch (e) {
     next(e);

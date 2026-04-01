@@ -45,7 +45,10 @@ async function createReview(req, res, next) {
     if (name == null || role == null || serviceUsed == null || ratings == null) {
       return next(badRequest("name, role, serviceUsed, and ratings are required"));
     }
-    if (state != null && !REVIEW_STATES.includes(state)) {
+    let effectiveState = state;
+    if (!req.admin) {
+      effectiveState = undefined;
+    } else if (state != null && !REVIEW_STATES.includes(state)) {
       return next(badRequest(`state must be one of: ${REVIEW_STATES.join(", ")}`));
     }
     const doc = await Review.create({
@@ -54,10 +57,43 @@ async function createReview(req, res, next) {
       serviceUsed,
       date: date != null ? new Date(date) : undefined,
       ratings,
-      state,
+      state: effectiveState,
       content: content ?? "",
     });
     res.status(201).json(doc.toObject());
+  } catch (e) {
+    next(e);
+  }
+}
+
+const PUBLIC_REVIEW_FIELDS =
+  "name role serviceUsed date ratings content reply createdAt updatedAt";
+
+async function listPublicReviews(req, res, next) {
+  try {
+    const limit = Math.min(Number(req.query.limit) || 50, 100);
+    const reviews = await Review.find({ state: "approved" })
+      .select(PUBLIC_REVIEW_FIELDS)
+      .sort({ date: -1 })
+      .limit(limit)
+      .lean();
+    res.json(reviews);
+  } catch (e) {
+    next(e);
+  }
+}
+
+async function getPublicReviewStats(req, res, next) {
+  try {
+    const approved = await Review.find({ state: "approved" }).select("ratings").lean();
+    const count = approved.length;
+    const sum = approved.reduce((s, r) => s + (Number(r.ratings) || 0), 0);
+    const averageRating = count ? Math.round((sum / count) * 100) / 100 : 0;
+    res.json({
+      count,
+      averageRating,
+      sumOfRatings: sum,
+    });
   } catch (e) {
     next(e);
   }
@@ -226,6 +262,8 @@ module.exports = {
   listReviews,
   getReview,
   createReview,
+  listPublicReviews,
+  getPublicReviewStats,
   updateReview,
   deleteReview,
   addReply,
