@@ -40,7 +40,7 @@ async function login(req, res, next) {
       { expiresIn }
     );
     res.cookie(COOKIE_NAME, token, accessTokenCookieOptions());
-    res.json({ admin: publicAdmin(admin) });
+    res.json({ admin: publicAdmin(admin), token });
   } catch (e) {
     if (e.message && e.message.includes("JWT_SECRET")) {
       return res.status(500).json({ error: "Server auth is not configured (JWT_SECRET)." });
@@ -56,22 +56,15 @@ function logout(_req, res) {
 
 async function me(req, res, next) {
   try {
+    if (req.admin) {
+      return res.json({ admin: req.admin });
+    }
     const token = req.cookies?.[COOKIE_NAME];
-    const auth = req.headers.authorization;
-    let bearer;
-    if (!token && auth?.startsWith("Bearer ")) {
-      bearer = auth.slice(7).trim();
-    }
-    const raw = token || bearer;
-    if (!raw) {
-      return res.status(401).json({ error: "Not authenticated" });
-    }
-    const payload = jwt.verify(raw, getJwtSecret());
+    if (!token) return res.status(401).json({ error: "Not authenticated" });
+    const payload = jwt.verify(token, getJwtSecret());
     const admin = await Admin.findById(payload.sub).select("email").lean();
-    if (!admin) {
-      return res.status(401).json({ error: "Not authenticated" });
-    }
-    res.json({ admin: { id: String(admin._id), email: admin.email } });
+    if (!admin) return res.status(401).json({ error: "Not authenticated" });
+    return res.json({ admin: { id: String(admin._id), email: admin.email } });
   } catch (e) {
     if (e.message && e.message.includes("JWT_SECRET")) {
       return res.status(500).json({ error: "Server auth is not configured (JWT_SECRET)." });

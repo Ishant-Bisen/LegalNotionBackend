@@ -1,22 +1,48 @@
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const express = require("express");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 const mongoose = require("mongoose");
 const authRoutes = require("./routes/authRoutes");
 const reviewRoutes = require("./routes/reviewRoutes");
 const blogRoutes = require("./routes/blogRoutes");
 const candidateRoutes = require("./routes/candidateRoutes");
+const { requireAdmin } = require("./middleware/requireAdmin");
 
 const app = express();
+
+/** Credentialed CORS: comma-separated origins, or empty / unset to reflect the request origin (local dev). */
+function corsOriginOption(raw) {
+  if (raw == null || String(raw).trim() === "" || raw === "*") {
+    return true;
+  }
+  const parts = String(raw)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return true;
+  if (parts.length === 1) return parts[0];
+  return parts;
+}
 
 const corsOrigin = process.env.FRONTEND_ORIGIN;
 app.use(
   cors({
-    origin: corsOrigin && corsOrigin !== "*" ? corsOrigin : true,
+    origin: corsOriginOption(corsOrigin),
     credentials: true,
   })
 );
+app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cookieParser());
+app.use(
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: Number(process.env.RATE_LIMIT_MAX || 500),
+    standardHeaders: true,
+    legacyHeaders: false,
+  })
+);
 
 /**
  * JSON parsing. Blog POST/PATCH use a larger limit (HTML + base64 cover images).
@@ -67,10 +93,18 @@ app.get("/health", async (_req, res) => {
   }
 });
 
+app.use("/api", (req, res, next) => {
+  if (req.path === "/auth/login") return next();
+  return requireAdmin(req, res, next);
+});
 app.use("/api/auth", authRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/blogs", blogRoutes);
 app.use("/api/candidates", candidateRoutes);
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "Not Found" });
+});
 
 app.use((err, _req, res, _next) => {
   if (err.code === "LIMIT_FILE_SIZE") {
@@ -80,7 +114,7 @@ app.use((err, _req, res, _next) => {
     return res.status(400).json({ error: err.message });
   }
   const status = err.statusCode || 500;
-  const message = err.message || "Internal Server Error";
+  const message = status >= 500 ? "Internal Server Error" : err.message || "Request failed";
   res.status(status).json({ error: message });
 });
 

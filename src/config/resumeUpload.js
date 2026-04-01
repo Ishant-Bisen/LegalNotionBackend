@@ -1,11 +1,12 @@
 const fs = require("fs");
 const path = require("path");
 const multer = require("multer");
+const { isR2 } = require("../services/storage");
 
 const UPLOAD_ROOT = path.join(__dirname, "..", "..", "uploads", "resumes");
 fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
 
-const storage = multer.diskStorage({
+const diskStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_ROOT),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname) || ".pdf";
@@ -15,7 +16,7 @@ const storage = multer.diskStorage({
 });
 
 const upload = multer({
-  storage,
+  storage: isR2 ? multer.memoryStorage() : diskStorage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const lower = (file.originalname || "").toLowerCase();
