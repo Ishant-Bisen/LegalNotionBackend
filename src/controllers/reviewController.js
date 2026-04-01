@@ -13,14 +13,43 @@ function notFound() {
   return err;
 }
 
+const PUBLIC_REVIEW_FIELDS =
+  "name role serviceUsed date ratings content reply createdAt updatedAt";
+
+/**
+ * Mirrors the marketing-site shape so the frontend can keep using author_name / rating / service / text.
+ * Canonical DB fields stay on the object as well.
+ */
+function attachReviewClientFields(review) {
+  if (review == null || typeof review !== "object") return review;
+  const o = { ...review };
+  if (o.name !== undefined && o.author_name === undefined) o.author_name = o.name;
+  if (o.ratings !== undefined && o.rating === undefined) o.rating = o.ratings;
+  if (o.serviceUsed !== undefined && o.service === undefined) o.service = o.serviceUsed;
+  if (o.content !== undefined && o.text === undefined) o.text = o.content;
+  if (o.reply && typeof o.reply === "object") {
+    o.reply = { ...o.reply };
+    if (o.reply.body !== undefined && o.reply.text === undefined) o.reply.text = o.reply.body;
+  }
+  return o;
+}
+
+function serializeReviewJson(data) {
+  if (Array.isArray(data)) return data.map(attachReviewClientFields);
+  return attachReviewClientFields(data);
+}
+
 async function listReviews(req, res, next) {
   try {
+    if (!req.admin) {
+      return listPublicReviews(req, res, next);
+    }
     const filter = {};
     if (req.query.state && REVIEW_STATES.includes(req.query.state)) {
       filter.state = req.query.state;
     }
     const reviews = await Review.find(filter).sort({ date: -1 }).lean();
-    res.json(reviews);
+    res.json(serializeReviewJson(reviews));
   } catch (e) {
     next(e);
   }
@@ -31,19 +60,91 @@ async function getReview(req, res, next) {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return next(badRequest("Invalid review id"));
     }
+    if (!req.admin) {
+      const review = await Review.findOne({
+        _id: req.params.id,
+        state: "approved",
+      })
+        .select(PUBLIC_REVIEW_FIELDS)
+        .lean();
+      if (!review) return next(notFound());
+      return res.json(serializeReviewJson(review));
+    }
     const review = await Review.findById(req.params.id).lean();
     if (!review) return next(notFound());
-    res.json(review);
+    res.json(serializeReviewJson(review));
   } catch (e) {
     next(e);
   }
 }
 
+function firstDefined(obj, keys) {
+  for (const k of keys) {
+    if (obj[k] !== undefined) return obj[k];
+  }
+  return undefined;
+}
+
+/** Maps client payload (author_name, service, rating, text, …) to stored fields. */
+function normalizeReviewBodyForCreate(b) {
+  if (b == null || typeof b !== "object" || Array.isArray(b)) {
+    return { ok: false, error: "Expected a JSON object" };
+  }
+  const name = firstDefined(b, [
+    "name",
+    "author_name",
+    "reviewerName",
+    "customerName",
+    "fullName",
+  ]);
+  const role = firstDefined(b, ["role", "reviewerRole", "jobTitle"]);
+  const serviceUsed = firstDefined(b, ["serviceUsed", "service", "serviceName"]);
+  const rawRating = firstDefined(b, ["ratings", "rating", "stars"]);
+  const ratings = rawRating !== undefined ? Number(rawRating) : undefined;
+  let content = firstDefined(b, ["content", "reviewText", "comment", "text", "message"]);
+  const bodyStr = b.body;
+  if (content === undefined && typeof bodyStr === "string" && bodyStr.trim() !== "") {
+    content = bodyStr;
+  }
+  if (content === undefined) content = "";
+  const date = firstDefined(b, ["date", "reviewDate"]);
+  const state = firstDefined(b, ["state", "status"]);
+  return {
+    ok: true,
+    name: name != null ? String(name).trim() : undefined,
+    role: role != null ? String(role).trim() : undefined,
+    serviceUsed: serviceUsed != null ? String(serviceUsed).trim() : undefined,
+    ratings,
+    content: String(content),
+    date,
+    state,
+  };
+}
+
 async function createReview(req, res, next) {
   try {
-    const { name, role, serviceUsed, date, ratings, state, content } = req.body;
-    if (name == null || role == null || serviceUsed == null || ratings == null) {
-      return next(badRequest("name, role, serviceUsed, and ratings are required"));
+    const norm = normalizeReviewBodyForCreate(req.body);
+    if (!norm.ok) {
+      return next(badRequest(norm.error));
+    }
+    const { name, role, serviceUsed, ratings, content, date, state } = norm;
+    if (
+      name === undefined ||
+      name === "" ||
+      role === undefined ||
+      role === "" ||
+      serviceUsed === undefined ||
+      serviceUsed === "" ||
+      ratings === undefined
+    ) {
+      return next(
+        badRequest(
+          "name (or author_name), role, and service (or serviceUsed), and rating (or ratings) are required"
+        )
+      );
+    }
+    if (!Number.isFinite(ratings)) {
+      return next(badRequest("rating (or ratings) must be a number"));
     }
     let effectiveState = state;
     if (!req.admin) {
@@ -58,16 +159,13 @@ async function createReview(req, res, next) {
       date: date != null ? new Date(date) : undefined,
       ratings,
       state: effectiveState,
-      content: content ?? "",
+      content,
     });
     res.status(201).json(doc.toObject());
   } catch (e) {
     next(e);
   }
 }
-
-const PUBLIC_REVIEW_FIELDS =
-  "name role serviceUsed date ratings content reply createdAt updatedAt";
 
 async function listPublicReviews(req, res, next) {
   try {
@@ -77,7 +175,7 @@ async function listPublicReviews(req, res, next) {
       .sort({ date: -1 })
       .limit(limit)
       .lean();
-    res.json(reviews);
+    res.json(serializeReviewJson(reviews));
   } catch (e) {
     next(e);
   }
@@ -93,6 +191,9 @@ async function getPublicReviewStats(req, res, next) {
       count,
       averageRating,
       sumOfRatings: sum,
+      average: averageRating,
+      totalReviews: count,
+      ratingSum: sum,
     });
   } catch (e) {
     next(e);
@@ -107,17 +208,16 @@ function pickReplyText(body) {
   return s === "" ? undefined : s;
 }
 
-function firstDefined(obj, keys) {
-  for (const k of keys) {
-    if (obj[k] !== undefined) return obj[k];
-  }
-  return undefined;
-}
-
 /** Maps common frontend / Postman key names onto schema fields. */
 function buildReviewPatchFromBody(b) {
   const patch = {};
-  const name = firstDefined(b, ["name", "reviewerName", "customerName", "fullName"]);
+  const name = firstDefined(b, [
+    "name",
+    "author_name",
+    "reviewerName",
+    "customerName",
+    "fullName",
+  ]);
   if (name !== undefined) patch.name = name;
   const role = firstDefined(b, ["role", "reviewerRole", "jobTitle"]);
   if (role !== undefined) patch.role = role;
@@ -170,7 +270,7 @@ async function updateReview(req, res, next) {
       runValidators: true,
     }).lean();
     if (!review) return next(notFound());
-    res.json(review);
+    res.json(serializeReviewJson(review));
   } catch (e) {
     next(e);
   }
@@ -207,7 +307,7 @@ async function addReply(req, res, next) {
     }
     review.reply = { body: text };
     await review.save();
-    res.status(201).json(review.toObject());
+    res.status(201).json(serializeReviewJson(review.toObject()));
   } catch (e) {
     next(e);
   }
@@ -235,7 +335,7 @@ async function updateReply(req, res, next) {
       { new: true, runValidators: true }
     ).lean();
     if (!review) return next(notFound());
-    res.json(review);
+    res.json(serializeReviewJson(review));
   } catch (e) {
     next(e);
   }
@@ -252,7 +352,7 @@ async function deleteReply(req, res, next) {
       { new: true }
     ).lean();
     if (!review) return next(notFound());
-    res.json(review);
+    res.json(serializeReviewJson(review));
   } catch (e) {
     next(e);
   }
