@@ -8,6 +8,7 @@ const authRoutes = require("./routes/authRoutes");
 const reviewRoutes = require("./routes/reviewRoutes");
 const blogRoutes = require("./routes/blogRoutes");
 const candidateRoutes = require("./routes/candidateRoutes");
+const consultationRoutes = require("./routes/consultationRoutes");
 const { requireAdmin, optionalAdmin } = require("./middleware/requireAdmin");
 const { isPublicApiRoute } = require("./middleware/publicApiRoutes");
 
@@ -60,7 +61,10 @@ app.use((req, res, next) => {
     path.startsWith("/api/candidates") &&
     req.method === "PATCH" &&
     !/\/[^/]+\/resume\/?$/.test(path);
-  const lenient = lenientAuth || lenientReviews || lenientBlogs || lenientCandidates;
+  const lenientConsultations =
+    path.startsWith("/api/consultations") && req.method === "POST";
+  const lenient =
+    lenientAuth || lenientReviews || lenientBlogs || lenientCandidates || lenientConsultations;
   const limit = path.startsWith("/api/blogs") && mutating ? "15mb" : "1mb";
   express.json({
     limit,
@@ -103,6 +107,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/blogs", blogRoutes);
 app.use("/api/candidates", candidateRoutes);
+app.use("/api/consultations", consultationRoutes);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not Found" });
@@ -117,7 +122,7 @@ app.use((err, _req, res, _next) => {
   }
   const status = err.statusCode || 500;
   const message = status >= 500 ? "Internal Server Error" : err.message || "Request failed";
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: message, message });
 });
 
 module.exports = { app };

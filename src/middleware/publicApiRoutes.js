@@ -19,6 +19,7 @@ function isPublicApiRoute(req) {
 
   if (m === "POST" && p === "/auth/login") return true;
   if (m === "POST" && p === "/candidates") return true;
+  if (m === "POST" && p === "/consultations") return true;
 
   if (m === "GET" && p === "/blogs") return true;
   if (m === "GET" && p.startsWith("/blogs/")) {
