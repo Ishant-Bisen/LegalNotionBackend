@@ -59,7 +59,11 @@ async function submitConsultation(req, res, next) {
       message,
       createdAt: doc.createdAt,
     }).catch((err) => {
-      console.error("[consultation email] Failed to send notification:", err.message || err);
+      console.error(
+        "[consultation email] Async handler:",
+        err.message || err,
+        err.code ? `(code ${err.code})` : ""
+      );
     });
 
     return res.status(201).json({});
