@@ -1,7 +1,5 @@
 const nodemailer = require("nodemailer");
 
-let warnedMissingConfig = false;
-
 function parseNotifyRecipients() {
   const raw = process.env.CONSULTATION_NOTIFY_TO || process.env.CONSULTATION_EMAIL_TO || "";
   return String(raw)
@@ -22,12 +20,41 @@ function parseFallbackRecipients() {
     .filter(Boolean);
 }
 
-function isConsultationEmailConfigured() {
-  const host = process.env.SMTP_HOST;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
+function missingConsultationEmailEnvKeys() {
+  const missing = [];
+  if (!process.env.SMTP_HOST) missing.push("SMTP_HOST");
+  if (!process.env.SMTP_USER) missing.push("SMTP_USER");
+  if (!process.env.SMTP_PASS) missing.push("SMTP_PASS");
   const to = parseNotifyRecipients();
-  return Boolean(host && user && pass && to.length > 0);
+  if (!to.length) missing.push("CONSULTATION_NOTIFY_TO (or CONSULTATION_EMAIL_TO)");
+  return missing;
+}
+
+function isConsultationEmailConfigured() {
+  return missingConsultationEmailEnvKeys().length === 0;
+}
+
+/** One line at boot so Render logs show whether notify will run. */
+function logConsultationEmailStartup() {
+  const disabled =
+    String(process.env.CONSULTATION_EMAIL_ENABLED || "").toLowerCase() === "false";
+  if (disabled) {
+    console.log("[consultation email] Startup: disabled (CONSULTATION_EMAIL_ENABLED=false)");
+    return;
+  }
+  if (isConsultationEmailConfigured()) {
+    const host = process.env.SMTP_HOST;
+    console.log(
+      "[consultation email] Startup: ready (SMTP_HOST=" +
+        (host ? String(host) : "") +
+        ", CONSULTATION_NOTIFY_TO set)"
+    );
+    return;
+  }
+  console.warn(
+    "[consultation email] Startup: NOT configured — set:",
+    missingConsultationEmailEnvKeys().join(", ")
+  );
 }
 
 function createTransporter() {
@@ -72,19 +99,20 @@ function fromAddress() {
  */
 async function notifyConsultationReceived(lead) {
   if (String(process.env.CONSULTATION_EMAIL_ENABLED || "").toLowerCase() === "false") {
+    console.log("[consultation email] Skipped: CONSULTATION_EMAIL_ENABLED=false");
     return;
   }
   const to = parseNotifyRecipients();
   const transport = createTransporter();
   if (!transport) {
-    if (!warnedMissingConfig) {
-      warnedMissingConfig = true;
-      console.warn(
-        "[consultation email] Skipping notify: set SMTP_HOST, SMTP_USER, SMTP_PASS, and CONSULTATION_NOTIFY_TO (or set CONSULTATION_EMAIL_ENABLED=false to silence this warning)."
-      );
-    }
+    console.warn(
+      "[consultation email] Skipped (missing env):",
+      missingConsultationEmailEnvKeys().join(", ")
+    );
     return;
   }
+
+  console.log("[consultation email] Sending to", to.join(", "));
 
   const subject =
     process.env.CONSULTATION_EMAIL_SUBJECT || "New free consultation request — Legal Notion";
@@ -152,4 +180,5 @@ async function notifyConsultationReceived(lead) {
 module.exports = {
   notifyConsultationReceived,
   isConsultationEmailConfigured,
+  logConsultationEmailStartup,
 };

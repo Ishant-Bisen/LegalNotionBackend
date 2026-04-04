@@ -52,6 +52,8 @@ async function submitConsultation(req, res, next) {
       message,
     });
 
+    console.log("[consultation] Saved id=", String(doc._id));
+
     notifyConsultationReceived({
       name,
       email: email.toLowerCase(),
