@@ -68,7 +68,7 @@ async function submitConsultation(req, res, next) {
       );
     });
 
-    return res.status(201).json({});
+    return res.status(201).json({ ok: true });
   } catch (e) {
     next(e);
   }

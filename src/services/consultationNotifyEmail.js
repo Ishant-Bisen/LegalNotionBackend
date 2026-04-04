@@ -34,6 +34,13 @@ function isConsultationEmailConfigured() {
   return missingConsultationEmailEnvKeys().length === 0;
 }
 
+/** Strip display name so "Site <a@b.com>" and "a@b.com" compare equal. */
+function emailOnlyForCompare(addr) {
+  const s = String(addr || "").trim();
+  const m = s.match(/<([^>]+)>/);
+  return (m ? m[1] : s).toLowerCase();
+}
+
 /** One line at boot so Render logs show whether notify will run. */
 function logConsultationEmailStartup() {
   const disabled =
@@ -49,6 +56,19 @@ function logConsultationEmailStartup() {
         (host ? String(host) : "") +
         ", CONSULTATION_NOTIFY_TO set)"
     );
+    const authUser = process.env.SMTP_USER;
+    const fromResolved = fromAddress();
+    if (
+      authUser &&
+      emailOnlyForCompare(fromResolved) !== emailOnlyForCompare(authUser) &&
+      String(process.env.SMTP_USE_AUTH_USER_AS_FROM || "").toLowerCase() !== "true"
+    ) {
+      console.warn(
+        "[consultation email] Startup: From differs from SMTP_USER — GoDaddy often drops or filters this. " +
+          "Set SMTP_FROM to the same mailbox as SMTP_USER, or set SMTP_USE_AUTH_USER_AS_FROM=true."
+      );
+      console.warn("[consultation email] Startup: SMTP_USER=", authUser, "From=", fromResolved);
+    }
     return;
   }
   console.warn(
@@ -83,12 +103,25 @@ function createTransporter() {
 }
 
 function fromAddress() {
+  if (String(process.env.SMTP_USE_AUTH_USER_AS_FROM || "").toLowerCase() === "true") {
+    return process.env.SMTP_USER || "noreply@legalnotion.in";
+  }
   return (
     process.env.SMTP_FROM ||
     process.env.EMAIL_FROM ||
     process.env.SMTP_USER ||
     "noreply@legalnotion.in"
   );
+}
+
+function logSmtpSendResult(prefix, info) {
+  if (!info) return;
+  console.log(prefix, "messageId=", info.messageId || "(none)");
+  if (info.response) console.log(prefix, "SMTP last line:", info.response);
+  if (info.accepted && info.accepted.length)
+    console.log(prefix, "accepted:", info.accepted.join(", "));
+  if (info.rejected && info.rejected.length)
+    console.warn(prefix, "rejected:", info.rejected.join(", "));
 }
 
 /**
@@ -130,6 +163,7 @@ async function notifyConsultationReceived(lead) {
   ];
   const text = lines.filter(Boolean).join("\n");
   const from = fromAddress();
+  console.log("[consultation email] Envelope From:", from);
   const fallback = parseFallbackRecipients();
 
   async function sendTo(toList) {
@@ -145,12 +179,8 @@ async function notifyConsultationReceived(lead) {
 
   try {
     const info = await sendTo(to);
-    console.log(
-      "[consultation email] Sent OK to",
-      to.join(", "),
-      "messageId=",
-      info.messageId || "(none)"
-    );
+    console.log("[consultation email] Sent OK to", to.join(", "));
+    logSmtpSendResult("[consultation email]", info);
   } catch (err) {
     console.error("[consultation email] Primary send failed:", err.message);
     if (err.code) console.error("[consultation email] code:", err.code);
@@ -160,12 +190,8 @@ async function notifyConsultationReceived(lead) {
     if (fallback.length) {
       try {
         const info2 = await sendTo(fallback);
-        console.log(
-          "[consultation email] Sent OK to FALLBACK",
-          fallback.join(", "),
-          "messageId=",
-          info2.messageId || "(none)"
-        );
+        console.log("[consultation email] Sent OK to FALLBACK", fallback.join(", "));
+        logSmtpSendResult("[consultation email] FALLBACK", info2);
       } catch (err2) {
         console.error("[consultation email] Fallback send also failed:", err2.message);
         if (err2.response) console.error("[consultation email] smtp response:", err2.response);
