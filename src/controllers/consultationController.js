@@ -1,5 +1,6 @@
 const { Consultation } = require("../models/Consultation");
 const { notifyConsultationReceived } = require("../services/consultationNotifyEmail");
+const mongoose = require("mongoose");
 
 /** Basic email shape; good enough for lead capture. */
 function isValidEmail(value) {
@@ -17,6 +18,9 @@ function clientError(res, status, msg) {
  */
 async function submitConsultation(req, res, next) {
   try {
+    // Use warn so hosts that down-rank console.log still show consultation traffic.
+    console.warn("[consultation] POST /api/consultations — handler running");
+
     const raw = req.body;
     if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
       return clientError(
@@ -52,7 +56,8 @@ async function submitConsultation(req, res, next) {
       message,
     });
 
-    console.log("[consultation] Saved id=", String(doc._id));
+    const id = String(doc._id);
+    console.warn("[consultation] Saved id=", id);
 
     notifyConsultationReceived({
       name,
@@ -68,10 +73,70 @@ async function submitConsultation(req, res, next) {
       );
     });
 
-    return res.status(201).json({ ok: true });
+    res.setHeader("X-Consultation-Id", id);
+    return res.status(201).json({ ok: true, id });
   } catch (e) {
     next(e);
   }
 }
 
-module.exports = { submitConsultation };
+/**
+ * GET /api/consultations — admin list endpoint.
+ */
+async function listConsultations(_req, res, next) {
+  try {
+    const list = await Consultation.find({}).sort({ createdAt: -1 }).lean();
+    return res.json(list);
+  } catch (e) {
+    next(e);
+  }
+}
+
+/**
+ * GET /api/consultations/:id — admin detail endpoint.
+ */
+async function getConsultation(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return clientError(res, 400, "Invalid consultation id");
+    }
+
+    const doc = await Consultation.findById(id).lean();
+    if (!doc) {
+      return clientError(res, 404, "Consultation not found");
+    }
+
+    return res.json(doc);
+  } catch (e) {
+    next(e);
+  }
+}
+
+/**
+ * DELETE /api/consultations/:id — admin-only cleanup endpoint.
+ */
+async function deleteConsultation(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return clientError(res, 400, "Invalid consultation id");
+    }
+
+    const doc = await Consultation.findByIdAndDelete(id).lean();
+    if (!doc) {
+      return clientError(res, 404, "Consultation not found");
+    }
+
+    return res.status(204).send();
+  } catch (e) {
+    next(e);
+  }
+}
+
+module.exports = {
+  submitConsultation,
+  listConsultations,
+  getConsultation,
+  deleteConsultation,
+};

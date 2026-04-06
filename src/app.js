@@ -9,13 +9,14 @@ const reviewRoutes = require("./routes/reviewRoutes");
 const blogRoutes = require("./routes/blogRoutes");
 const candidateRoutes = require("./routes/candidateRoutes");
 const consultationRoutes = require("./routes/consultationRoutes");
+const { consultationEnvDiagnosticsHandler } = require("./routes/consultationEnvDiagnostics");
 const { requireAdmin, optionalAdmin } = require("./middleware/requireAdmin");
 const { isPublicApiRoute } = require("./middleware/publicApiRoutes");
 
 const app = express();
 
 /** Credentialed CORS: comma-separated origins, or empty / unset to reflect the request origin (local dev). */
-function corsOriginOption(raw) {
+function corsStaticOption(raw) {
   if (raw == null || String(raw).trim() === "" || raw === "*") {
     return true;
   }
@@ -28,10 +29,49 @@ function corsOriginOption(raw) {
   return parts;
 }
 
-const corsOrigin = process.env.FRONTEND_ORIGIN;
+function isLocalDevOrigin(origin) {
+  if (!origin) return false;
+  try {
+    const h = new URL(origin).hostname;
+    return h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Allows http://localhost:* and http://127.0.0.1:* when NODE_ENV !== production, or when
+ * CORS_ALLOW_LOCALHOST=true (e.g. local SPA against a prod-like FRONTEND_ORIGIN list).
+ */
+function createCorsOriginVerifier() {
+  const staticOpt = corsStaticOption(process.env.FRONTEND_ORIGIN);
+  const mergeLocal =
+    process.env.NODE_ENV !== "production" ||
+    String(process.env.CORS_ALLOW_LOCALHOST || "").toLowerCase() === "true";
+
+  return (origin, callback) => {
+    if (!origin) {
+      return callback(null, true);
+    }
+    if (mergeLocal && isLocalDevOrigin(origin)) {
+      return callback(null, true);
+    }
+    if (staticOpt === true) {
+      return callback(null, true);
+    }
+    if (typeof staticOpt === "string") {
+      return callback(null, origin === staticOpt);
+    }
+    if (Array.isArray(staticOpt)) {
+      return callback(null, staticOpt.includes(origin));
+    }
+    return callback(null, false);
+  };
+}
+
 app.use(
   cors({
-    origin: corsOriginOption(corsOrigin),
+    origin: createCorsOriginVerifier(),
     credentials: true,
   })
 );
@@ -97,6 +137,8 @@ app.get("/health", async (_req, res) => {
     res.status(503).json({ ok: false, mongo: { connected: false, error: err.message } });
   }
 });
+
+app.get("/health/consultation-email-env", consultationEnvDiagnosticsHandler);
 
 app.use("/api", optionalAdmin);
 app.use("/api", (req, res, next) => {
